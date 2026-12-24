@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import redis
 import sentry_sdk
-import whisper
 from flask import Flask, Request, Response, render_template, request
 from rq import Callback, Queue
 from rq.exceptions import NoSuchJobError
@@ -18,7 +17,7 @@ from sentry_sdk.integrations.flask import FlaskIntegration
 from sentry_sdk.integrations.rq import RqIntegration
 
 
-from src import callbacks, uploads
+from src import callbacks, engine, uploads
 from src.utils import (generate_jojo_doc, generate_srt, generate_text,
                        generate_vtt, get_total_time_transcribed,
                        sanitize_input)
@@ -81,12 +80,12 @@ def is_invalid_params(req: Request) -> Union[bool, Tuple[str, int]]:
     webhook_id = req.args.get("webhook_id")
 
     # Check if model is available
-    if requestedModel not in whisper.available_models():
+    if requestedModel not in engine.available_models():
         return "Model not available", 400
 
-    # when language is set, check if it is in the whisper.tokenizer.LANGUAGES list
+    # when language is set, check if it is in the engine.LANGUAGES list
     if language is not None:
-        if language not in whisper.tokenizer.LANGUAGES.values():
+        if language not in engine.LANGUAGES.values():
             return "Language not supported", 400
 
     # Check if task is either translate or transcribe
@@ -116,7 +115,7 @@ def transcribe() -> Any:
             "queryParams": {
                 "model": {
                     "type": "enum",
-                    "options": whisper.available_models(),
+                    "options": engine.available_models(),
                     "optional": True,
                     "default": DEFAULT_MODEL,
                 },
@@ -128,7 +127,7 @@ def transcribe() -> Any:
                 },
                 "languages": {
                     "type": "enum",
-                    "options": list(whisper.tokenizer.LANGUAGES.values()),
+                    "options": list(engine.LANGUAGES.values()),
                     "optional": True,
                 },
                 "email_callback": {
@@ -363,7 +362,7 @@ def detect() -> Any:
             "queryParams": {
                 "model": {
                     "type": "enum",
-                    "options": whisper.available_models(),
+                    "options": engine.available_models(),
                     "optional": True,
                     "default": DEFAULT_MODEL,
                 },
@@ -385,20 +384,10 @@ def detect() -> Any:
             tempFile.write(file)
             tempFile.flush()
 
-            model = whisper.load_model(requestedModel)
-
-            # load audio and pad/trim it to fit 30 seconds
-            audio = whisper.load_audio(tempFile.name)
-            audio = whisper.pad_or_trim(audio)
-
-            # make log-Mel spectrogram and move to the same device as the model
-            mel = whisper.log_mel_spectrogram(audio).to(model.device)
-
-            # detect the spoken language
-            _, probs = model.detect_language(mel)
-            detected_lang = max(probs, key=probs.get)
+            model = engine.load_model(requestedModel)
+            detected_lang = model.detect_language(engine.load_audio(tempFile.name))
             return {
-                "detectedLanguage": whisper.tokenizer.LANGUAGES[detected_lang],
+                "detectedLanguage": engine.LANGUAGES[detected_lang],
                 "languageCode": detected_lang
             }
         except Exception as e:

@@ -2,11 +2,10 @@ import json
 import os
 
 import pytest
-import whisper
 
 os.environ['ALLOWED_WEBHOOKS_FILE'] = "tests/fixtures/allowed_webhooks.json"
 
-from src import app
+from src import app, engine
 from src.main import redis_connection
 from src.utils import set_total_time_transcribed
 
@@ -26,7 +25,7 @@ def test_detect_options(client):
         "queryParams": {
             "model": {
                 "type": "enum",
-                "options": whisper.available_models(),
+                "options": engine.available_models(),
                 "optional": True,
                 "default": "tiny",
             },
@@ -42,7 +41,7 @@ def test_transcribe_options(client):
         "queryParams": {
             "model": {
                 "type": "enum",
-                "options": whisper.available_models(),
+                "options": engine.available_models(),
                 "optional": True,
                 "default": "tiny",
             },
@@ -54,7 +53,7 @@ def test_transcribe_options(client):
             },
             "languages": {
                 "type": "enum",
-                "options": list(whisper.tokenizer.LANGUAGES.values()),
+                "options": list(engine.LANGUAGES.values()),
                 "optional": True,
             },
             "email_callback": {

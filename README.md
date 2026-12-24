@@ -144,11 +144,12 @@ On failure:
 
 ## Requirements
 
-Required amount of VRAM depends on the model used. The smallest model is `tiny` which requires about 1GB of VRAM.
+Transcriptions run on [faster-whisper](https://github.com/SYSTRAN/faster-whisper) with int8 weights, on the CPU or on an NVIDIA GPU.
+On 4 ARM cores `large-v3-turbo` takes about 0.6 times the length of the audio and 2.5 GB of RAM, `large-v3` about twice the length and 7 GB.
 
-You can see the [full list of models here](https://github.com/openai/whisper#available-models-and-languages) with information about the required VRAM.
+Models are downloaded to `~/.cache/whisper` when they are first used. Set `MODELS_DIR` to keep them elsewhere.
 
-The codebase is expected to be compatible with Python 3.8-3.10. This would be the same as the [OpenAI Whisper](https://github.com/openai/whisper#setup) requirements.
+`ffmpeg` is required. Python 3.15 is not supported yet, because onnxruntime has no build for it on Linux ARM.
 
 ### Installation
 

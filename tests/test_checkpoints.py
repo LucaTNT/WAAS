@@ -10,11 +10,12 @@ os.environ.setdefault('ALLOWED_WEBHOOKS_FILE', "tests/fixtures/allowed_webhooks.
 
 from src import checkpoints, transcriber, uploads
 
-RATE = transcriber.whisper.audio.SAMPLE_RATE
+RATE = transcriber.engine.SAMPLE_RATE
+FRAME = RATE // 100
 
 
 def segment(start, end, text=None, temperature=0.0):
-    return {'id': 0, 'start': float(start), 'end': float(end), 'text': text or f' {start}-{end}', 'temperature': temperature}
+    return {'id': 0, 'start': float(start), 'end': float(end), 'text': text or f' {start}-{end}', 'temperature': temperature, 'tokens': [int(start)] * 5}
 
 
 # Says one sentence every `every` seconds, cut short by the end of the clip like Whisper does
@@ -27,7 +28,7 @@ class FakeModel:
         self.calls.append({'clip': clip_timestamps, **kwargs})
         if len(self.calls) == self.fail_on_call:
             raise RuntimeError('killed')
-        frames = len(audio) // transcriber.whisper.audio.HOP_LENGTH
+        frames = len(audio) // FRAME
         start, end = [*clip_timestamps, frames / 100][:2]
         if round(end * 100) > frames:
             raise AssertionError('Whisper never returns when a clip ends after the audio')
@@ -49,8 +50,8 @@ def run(upload_dir, monkeypatch):
     def run(model, seconds=1500, content=b'audio', name='tiny', task='transcribe', language='italian'):
         path = upload_dir / 'job'
         path.write_bytes(content)
-        monkeypatch.setattr(transcriber.whisper, 'load_model', lambda name: model)
-        monkeypatch.setattr(transcriber.whisper, 'load_audio', lambda path: np.zeros(round(seconds * RATE), dtype=np.float32))
+        monkeypatch.setattr(transcriber.engine, 'load_model', lambda name: model)
+        monkeypatch.setattr(transcriber.engine, 'load_audio', lambda path: np.zeros(round(seconds * RATE), dtype=np.float32))
         return transcriber.transcribe(str(path), name, task, language, None, 'webhook')
     return run
 
@@ -149,8 +150,8 @@ def test_the_next_chunk_knows_what_was_said(run):
     model = FakeModel()
     run(model)
     assert model.calls[0]['initial_prompt'] is None
-    assert model.calls[1]['initial_prompt'].endswith(' 581-588 588-595')
-    assert len(model.calls[1]['initial_prompt']) <= transcriber.PROMPT_CHARACTERS
+    assert model.calls[1]['initial_prompt'][-10:] == [581] * 5 + [588] * 5
+    assert len(model.calls[1]['initial_prompt']) == transcriber.PROMPT_TOKENS
 
 
 # Whisper itself forgets the previous text after an uncertain passage, which may be made up

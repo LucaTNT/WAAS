@@ -123,7 +123,7 @@ def audio(monkeypatch):
     def load_audio(path):
         assert os.path.exists(path)
         return np.zeros(16000, dtype=np.float32)
-    monkeypatch.setattr(transcriber.whisper, 'load_audio', load_audio)
+    monkeypatch.setattr(transcriber.engine, 'load_audio', load_audio)
 
 
 def run_transcription(path):
@@ -132,7 +132,7 @@ def run_transcription(path):
 
 def test_worker_deletes_the_upload_after_success(make_upload, monkeypatch):
     path = make_upload()
-    monkeypatch.setattr(transcriber.whisper, 'load_model', lambda name: FakeModel())
+    monkeypatch.setattr(transcriber.engine, 'load_model', lambda name: FakeModel())
 
     assert run_transcription(path)['segments'] == []
     assert not path.exists()
@@ -140,7 +140,7 @@ def test_worker_deletes_the_upload_after_success(make_upload, monkeypatch):
 
 def test_worker_deletes_the_upload_when_transcription_fails(make_upload, monkeypatch):
     path = make_upload()
-    monkeypatch.setattr(transcriber.whisper, 'load_model', lambda name: FakeModel(RuntimeError('bad audio')))
+    monkeypatch.setattr(transcriber.engine, 'load_model', lambda name: FakeModel(RuntimeError('bad audio')))
 
     with pytest.raises(RuntimeError, match='bad audio'):
         run_transcription(path)
@@ -152,7 +152,7 @@ def test_worker_deletes_the_upload_when_the_model_does_not_load(make_upload, mon
 
     def fail(name):
         raise MemoryError('model')
-    monkeypatch.setattr(transcriber.whisper, 'load_model', fail)
+    monkeypatch.setattr(transcriber.engine, 'load_model', fail)
 
     with pytest.raises(MemoryError):
         run_transcription(path)
@@ -161,7 +161,7 @@ def test_worker_deletes_the_upload_when_the_model_does_not_load(make_upload, mon
 
 def test_failed_delete_does_not_fail_the_job(make_upload, monkeypatch):
     path = make_upload()
-    monkeypatch.setattr(transcriber.whisper, 'load_model', lambda name: FakeModel())
+    monkeypatch.setattr(transcriber.engine, 'load_model', lambda name: FakeModel())
 
     def fail(path):
         raise PermissionError('read only')

@@ -1,15 +1,15 @@
-import whisper
+from src import engine
 
 print("Downloading models...")
 
-# Get available models available_models
-available_models = whisper.available_models()
+# Get available models
+available_models = engine.available_models()
 
 print("Available models: " + str(available_models))
 
-# For each model, download the model using load_model to cache it
+# Loading a model downloads it to the cache
 for model in available_models:
     print("Downloading model: " + model)
-    whisper.load_model(model)
+    engine.load_model(model)
 
 print("Done!")

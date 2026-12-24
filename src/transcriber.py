@@ -1,12 +1,11 @@
 import logging
 from typing import Any, Optional
 
-import whisper
 from redis import RedisError
 from rq import get_current_job
 from sentry_sdk import set_user
 
-from src import checkpoints, uploads
+from src import checkpoints, engine, uploads
 
 # How much audio is transcribed between two checkpoints
 CHUNK_SECONDS = 600
@@ -14,8 +13,8 @@ CHUNK_SECONDS = 600
 # Whisper listens to 30 seconds at a time
 WINDOW_SECONDS = 30
 
-# Whisper only keeps the last 223 tokens of the previous text, which are fewer characters than this
-PROMPT_CHARACTERS = 1000
+# How much of what was said before Whisper can take into account
+PROMPT_TOKENS = 223
 
 
 def transcribe(filename: str, requestedModel: str, task: str, language: str, email: str, webhook_id: str) -> dict[str, Any]:
@@ -23,10 +22,10 @@ def transcribe(filename: str, requestedModel: str, task: str, language: str, ema
         # Mail is not used here, but it makes it easier for the worker to log mail
         print("Executing transcribing of " + filename + " for "+(email or webhook_id) + " using " + requestedModel + " model ")
         set_user({"email": email})
-        model = whisper.load_model(requestedModel)
+        model = engine.load_model(requestedModel)
         checkpoints.sweep()
         checkpoint = checkpoints.path_for(filename, requestedModel, task, language)
-        result = transcribe_in_chunks(model, whisper.load_audio(filename), task, language, checkpoint)
+        result = transcribe_in_chunks(model, engine.load_audio(filename), task, language, checkpoint)
         checkpoints.delete(checkpoint)
         return result
     finally:
@@ -35,7 +34,7 @@ def transcribe(filename: str, requestedModel: str, task: str, language: str, ema
 
 # Same result as model.transcribe(), but it goes on from where an interrupted transcription of the same audio stopped
 def transcribe_in_chunks(model: Any, audio: Any, task: str, language: Optional[str], checkpoint: str) -> dict[str, Any]:
-    duration = len(audio) / whisper.audio.SAMPLE_RATE
+    duration = len(audio) / engine.SAMPLE_RATE
     state = checkpoints.load(checkpoint, duration) or {'position': 0.0, 'segments': [], 'language': language}
     segments = state['segments']
     position = state['position']
@@ -56,7 +55,7 @@ def transcribe_in_chunks(model: Any, audio: Any, task: str, language: Optional[s
 
         # The whole audio, so that its volume is measured in the same way for every chunk
         result = model.transcribe(audio, language=language, task=task, clip_timestamps=clip,
-                                  initial_prompt=previous_text(segments))
+                                  initial_prompt=previous_tokens(segments))
         chunk = result['segments']
         language = result['language']
         position = duration if is_last else next_position(chunk, position, end)
@@ -92,11 +91,12 @@ def next_position(chunk: list[dict[str, Any]], start: float, end: float) -> floa
     return min(last['end'], end) if last['end'] > start else end
 
 
-# Like Whisper does between its windows, forget everything up to the last uncertain passage: it may be made up
-def previous_text(segments: list[dict[str, Any]]) -> Optional[str]:
-    text = ''
+# Like Whisper does between its windows, forget everything up to the last uncertain passage: it may be made up.
+# These are tokens because text has no timestamps: after reading it, Whisper writes segments of up to 30 seconds.
+def previous_tokens(segments: list[dict[str, Any]]) -> Optional[list[int]]:
+    tokens: list[int] = []
     for segment in reversed(segments):
-        if segment['temperature'] > 0.5 or len(text) > PROMPT_CHARACTERS:
+        if segment['temperature'] > 0.5 or len(tokens) >= PROMPT_TOKENS:
             break
-        text = segment['text'] + text
-    return text[-PROMPT_CHARACTERS:].strip() or None
+        tokens = segment['tokens'] + tokens
+    return tokens[-PROMPT_TOKENS:] or None
