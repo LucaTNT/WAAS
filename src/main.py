@@ -4,6 +4,7 @@ import tempfile
 import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Tuple, Union
+from uuid import uuid4
 
 import redis
 import sentry_sdk
@@ -17,7 +18,7 @@ from sentry_sdk.integrations.flask import FlaskIntegration
 from sentry_sdk.integrations.rq import RqIntegration
 
 
-from src import callbacks
+from src import callbacks, uploads
 from src.utils import (generate_jojo_doc, generate_srt, generate_text,
                        generate_vtt, get_total_time_transcribed,
                        sanitize_input)
@@ -146,19 +147,11 @@ def transcribe() -> Any:
             }
         }
     else:
-        tempFile = tempfile.NamedTemporaryFile(
-            dir='./upload-shared-tmp', delete=False)
-
-        # Get the file from the request body and save it to a temporary file
-        file = request.data
-        tempFile.write(file)
-
         try:
             request_is_invalid = is_invalid_params(request)
             if request_is_invalid:
                 return request_is_invalid
 
-            filename = tempFile.name
             requestedModel = request.args.get("model", DEFAULT_MODEL)
             task = request.args.get("task", DEFAULT_TASK)
             language = request.args.get("language")
@@ -190,19 +183,29 @@ def transcribe() -> Any:
             uploaded_filename = urllib.parse.unquote(
                 request.args.get("filename", DEFAULT_UPLOADED_FILENAME))
 
-            job = rq_queue.enqueue(
-                'transcriber.transcribe',
-                args=(filename, requestedModel, task, language, email, webhook_id),
-                result_ttl=3600*24*7,
-                job_timeout=3600*24,
-                meta={
-                    'email': email,
-                    'webhook_id': webhook_id,
-                    'uploaded_filename': uploaded_filename
-                },
-                on_success=Callback(callbacks.success),
-                on_failure=Callback(callbacks.failure)
-            )
+            uploads.sweep_uploads(redis_connection)
+
+            # From here on the worker deletes the file, unless the job is never queued
+            job_id = str(uuid4())
+            filename = uploads.save_upload(job_id, request.data)
+            try:
+                job = rq_queue.enqueue(
+                    'transcriber.transcribe',
+                    job_id=job_id,
+                    args=(filename, requestedModel, task, language, email, webhook_id),
+                    result_ttl=3600*24*7,
+                    job_timeout=3600*24,
+                    meta={
+                        'email': email,
+                        'webhook_id': webhook_id,
+                        'uploaded_filename': uploaded_filename
+                    },
+                    on_success=Callback(callbacks.success),
+                    on_failure=Callback(callbacks.failure)
+                )
+            except Exception:
+                uploads.delete_upload(filename)
+                raise
 
             return {
                 "job_id": job.id
@@ -211,8 +214,6 @@ def transcribe() -> Any:
         except Exception as e:
             logging.exception(e)
             return "Server error", 500
-        finally:
-            tempFile.close()
 
 
 @app.route('/v1/jobs/<job_id>', methods=['GET'])
