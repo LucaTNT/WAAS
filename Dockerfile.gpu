@@ -14,6 +14,9 @@ RUN pip install --no-cache-dir torch==2.16.0 -r requirements.txt \
     && useradd -m -u 1001 waas \
     && install -d -o waas -g waas upload-shared-tmp
 
+# Mounting a volume on whisper/ would create .cache as root, but Hugging Face writes there to download models
+RUN install -d -o waas -g waas /home/waas/.cache /home/waas/.cache/whisper
+
 COPY src src
 COPY worker-settings.py gunicorn.conf.py /workspace/
 
