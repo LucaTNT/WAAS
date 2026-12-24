@@ -102,7 +102,8 @@ Get the available options for the download route.
 
 ### GET `/v1/jobs/<job_id>`
 
-Get the status and metadata of the provided job.
+Get the status and metadata of the provided job. While it is being transcribed, `meta.checkpoint` tells how much of the
+audio is safe in its last [checkpoint](#interrupted-transcriptions), in seconds: `{"position": 1200, "duration": 2844}`.
 
 ### GET `/v1/queue`
 

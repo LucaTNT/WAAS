@@ -4,6 +4,7 @@ import time
 
 import numpy as np
 import pytest
+import redis
 
 os.environ.setdefault('ALLOWED_WEBHOOKS_FILE', "tests/fixtures/allowed_webhooks.json")
 
@@ -173,3 +174,51 @@ def test_old_checkpoints_are_deleted(run, upload_dir):
         os.utime(folder / name, (time.time() - age,) * 2)
     run(FakeModel())
     assert saved(upload_dir) == ['recent.json']
+
+
+class FakeJob:
+    def __init__(self, error=None):
+        self.meta, self.history, self.error = {'webhook_id': 'webhook'}, [], error
+
+    def save_meta(self):
+        if self.error:
+            raise self.error
+        self.history.append(dict(self.meta))
+
+
+@pytest.fixture
+def job(monkeypatch):
+    job = FakeJob()
+    monkeypatch.setattr(transcriber, 'get_current_job', lambda: job)
+    return job
+
+
+def progress(job):
+    return [m['checkpoint'] for m in job.history]
+
+
+def test_reports_the_last_checkpoint(run, job):
+    run(FakeModel())
+    assert progress(job) == [{'position': 0, 'duration': 1500}, {'position': 595, 'duration': 1500}, {'position': 1190, 'duration': 1500}]
+    assert job.meta['webhook_id'] == 'webhook'
+
+
+def test_reports_where_it_resumes_from(run, job):
+    with pytest.raises(RuntimeError):
+        run(FakeModel(fail_on_call=3))
+    job.history.clear()
+    run(FakeModel())
+    assert progress(job) == [{'position': 1190, 'duration': 1500}]
+
+
+def test_does_not_report_a_checkpoint_that_was_not_saved(run, job, monkeypatch):
+    def fail(*args):
+        raise OSError('disk full')
+    monkeypatch.setattr(checkpoints.os, 'replace', fail)
+    run(FakeModel())
+    assert progress(job) == [{'position': 0, 'duration': 1500}]
+
+
+def test_goes_on_when_progress_cannot_be_reported(run, job):
+    job.error = redis.ConnectionError('down')
+    assert times(run(FakeModel())) == expected(1500)

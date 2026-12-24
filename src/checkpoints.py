@@ -43,9 +43,9 @@ def load(path: str, duration: float) -> Optional[dict[str, Any]]:
     return None
 
 
-# Failing to save must not stop the transcription. Only expected errors are caught, because
+# Returns whether it was saved: failing to save must not stop the transcription. Only expected errors are caught, because
 # rq stops jobs that take too long with an exception that can be raised anywhere.
-def save(path: str, state: dict[str, Any]) -> None:
+def save(path: str, state: dict[str, Any]) -> bool:
     temporary = path + '.tmp'
     try:
         os.makedirs(_folder(), mode=0o700, exist_ok=True)
@@ -54,9 +54,11 @@ def save(path: str, state: dict[str, Any]) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.replace(temporary, path)
+        return True
     except (OSError, TypeError, ValueError) as e:
         logging.warning("Could not save checkpoint %s: %s", path, e)
         delete(temporary)
+        return False
 
 
 def delete(path: str) -> None:

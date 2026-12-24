@@ -1,6 +1,9 @@
+import logging
 from typing import Any, Optional
 
 import whisper
+from redis import RedisError
+from rq import get_current_job
 from sentry_sdk import set_user
 
 from src import checkpoints, uploads
@@ -41,6 +44,8 @@ def transcribe_in_chunks(model: Any, audio: Any, task: str, language: Optional[s
     if position > 0:
         print(f"Resuming from {position:.0f} of {duration:.0f} seconds", flush=True)
 
+    report_checkpoint(position, duration)
+
     while position < duration:
         end = position + CHUNK_SECONDS
         is_last = end > duration - WINDOW_SECONDS
@@ -58,11 +63,23 @@ def transcribe_in_chunks(model: Any, audio: Any, task: str, language: Optional[s
         segments += [s for s in chunk if is_last or s['start'] < position]
 
         if not is_last:
-            checkpoints.save(checkpoint, {'position': position, 'segments': segments, 'language': language})
+            if checkpoints.save(checkpoint, {'position': position, 'segments': segments, 'language': language}):
+                report_checkpoint(position, duration)
             print(f"Transcribed {position:.0f} of {duration:.0f} seconds", flush=True)
 
     segments = [{**s, 'id': i} for i, s in enumerate(segments)]
     return {'text': ''.join(s['text'] for s in segments), 'segments': segments, 'language': language}
+
+
+# Clients find it in the metadata of the job. Failing to report must not stop the transcription.
+def report_checkpoint(position: float, duration: float) -> None:
+    job = get_current_job()
+    if job:
+        job.meta['checkpoint'] = {'position': round(position), 'duration': round(duration)}
+        try:
+            job.save_meta()
+        except RedisError as e:
+            logging.warning("Could not report the checkpoint: %s", e)
 
 
 # Where the next chunk starts. The end of this one may have cut a sentence: if so, the next one repeats it.
