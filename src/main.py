@@ -2,7 +2,7 @@ import logging
 import os
 import tempfile
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Tuple, Union
 
 import redis
@@ -231,7 +231,7 @@ def jobs(job_id: str) -> Any:
 
     else:
         if job.enqueued_at:
-            delta = datetime.now() - job.enqueued_at
+            delta = datetime.now(timezone.utc) - job.enqueued_at
 
     if job.id in rq_queue.job_ids:
         position_in_queue = rq_queue.job_ids.index(job.id)

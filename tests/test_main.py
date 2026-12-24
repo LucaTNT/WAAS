@@ -159,6 +159,16 @@ def test_queue(client):
     response_data = json.loads(response.data)
     assert 'count' in response_data and response_data['count'] > 0
 
+def test_status_of_unfinished_job(client):
+    response = client.post('/v1/transcribe?model=tiny&email_callback=example@example.com', data=b'audio')
+    job_id = response.get_json()['job_id']
+
+    response = client.get('/v1/jobs/' + job_id)
+
+    assert response.status_code == 200
+    assert response.get_json()['status'] == 'queued'
+    assert 0 <= response.get_json()['seconds_used'] < 60
+
 def test_stats(client):
     set_total_time_transcribed(60.4, conn=redis_connection)
 
