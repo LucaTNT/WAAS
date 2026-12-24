@@ -9,7 +9,7 @@ import redis
 import sentry_sdk
 import whisper
 from flask import Flask, Request, Response, render_template, request
-from rq import Queue
+from rq import Callback, Queue
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
 from sentry_sdk import set_user
@@ -40,6 +40,15 @@ if SENTRY_DSN:
         # of transactions for performance monitoring.
         # We recommend adjusting this value in production.
         traces_sample_rate=1.0,
+
+        # sentry-sdk 3 collects far more by default (request bodies, headers,
+        # job arguments): keep what older versions sent without PII
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "database_query_data": False,
+            "queues": False,
+        },
 
         # By default the SDK will try to use the SENTRY_RELEASE
         # environment variable, or infer a git commit
@@ -191,12 +200,12 @@ def transcribe() -> Any:
                     'webhook_id': webhook_id,
                     'uploaded_filename': uploaded_filename
                 },
-                on_success=callbacks.success,
-                on_failure=callbacks.failure
+                on_success=Callback(callbacks.success),
+                on_failure=Callback(callbacks.failure)
             )
 
             return {
-                "job_id": job.get_id()
+                "job_id": job.id
             }, 201
 
         except Exception as e:
@@ -373,6 +382,7 @@ def detect() -> Any:
             # Get the file from the request body and save it to a temporary file
             file = request.data
             tempFile.write(file)
+            tempFile.flush()
 
             model = whisper.load_model(requestedModel)
 
@@ -392,7 +402,7 @@ def detect() -> Any:
             }
         except Exception as e:
             logging.exception(e)
-            return 500
+            return "Server error", 500
         finally:
             tempFile.close()
 
