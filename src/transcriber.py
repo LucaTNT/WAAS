@@ -1,9 +1,19 @@
-from typing import Any
+from typing import Any, Optional
 
 import whisper
 from sentry_sdk import set_user
 
-from src import uploads
+from src import checkpoints, uploads
+
+# How much audio is transcribed between two checkpoints
+CHUNK_SECONDS = 600
+
+# Whisper listens to 30 seconds at a time
+WINDOW_SECONDS = 30
+
+# Whisper only keeps the last 223 tokens of the previous text, which are fewer characters than this
+PROMPT_CHARACTERS = 1000
+
 
 def transcribe(filename: str, requestedModel: str, task: str, language: str, email: str, webhook_id: str) -> dict[str, Any]:
     try:
@@ -11,6 +21,65 @@ def transcribe(filename: str, requestedModel: str, task: str, language: str, ema
         print("Executing transcribing of " + filename + " for "+(email or webhook_id) + " using " + requestedModel + " model ")
         set_user({"email": email})
         model = whisper.load_model(requestedModel)
-        return model.transcribe(filename, language=language, task=task)
+        checkpoints.sweep()
+        checkpoint = checkpoints.path_for(filename, requestedModel, task, language)
+        result = transcribe_in_chunks(model, whisper.load_audio(filename), task, language, checkpoint)
+        checkpoints.delete(checkpoint)
+        return result
     finally:
         uploads.delete_upload(filename)
+
+
+# Same result as model.transcribe(), but it goes on from where an interrupted transcription of the same audio stopped
+def transcribe_in_chunks(model: Any, audio: Any, task: str, language: Optional[str], checkpoint: str) -> dict[str, Any]:
+    duration = len(audio) / whisper.audio.SAMPLE_RATE
+    state = checkpoints.load(checkpoint, duration) or {'position': 0.0, 'segments': [], 'language': language}
+    segments = state['segments']
+    position = state['position']
+    language = state['language']
+
+    if position > 0:
+        print(f"Resuming from {position:.0f} of {duration:.0f} seconds", flush=True)
+
+    while position < duration:
+        end = position + CHUNK_SECONDS
+        is_last = end > duration - WINDOW_SECONDS
+
+        # Without an end Whisper stops where the audio does. Never give it the duration: rounded up
+        # to a frame it can be after the end of the audio, and Whisper would wait for it forever.
+        clip = [position] if is_last else [position, end]
+
+        # The whole audio, so that its volume is measured in the same way for every chunk
+        result = model.transcribe(audio, language=language, task=task, clip_timestamps=clip,
+                                  initial_prompt=previous_text(segments))
+        chunk = result['segments']
+        language = result['language']
+        position = duration if is_last else next_position(chunk, position, end)
+        segments += [s for s in chunk if is_last or s['start'] < position]
+
+        if not is_last:
+            checkpoints.save(checkpoint, {'position': position, 'segments': segments, 'language': language})
+            print(f"Transcribed {position:.0f} of {duration:.0f} seconds", flush=True)
+
+    segments = [{**s, 'id': i} for i, s in enumerate(segments)]
+    return {'text': ''.join(s['text'] for s in segments), 'segments': segments, 'language': language}
+
+
+# Where the next chunk starts. The end of this one may have cut a sentence: if so, the next one repeats it.
+def next_position(chunk: list[dict[str, Any]], start: float, end: float) -> float:
+    if not chunk or chunk[-1]['end'] <= end - WINDOW_SECONDS:
+        return end
+    last = chunk[-1]
+    if last['end'] >= end - 1 and last['start'] > start:
+        return last['start']
+    return min(last['end'], end) if last['end'] > start else end
+
+
+# Like Whisper does between its windows, forget everything up to the last uncertain passage: it may be made up
+def previous_text(segments: list[dict[str, Any]]) -> Optional[str]:
+    text = ''
+    for segment in reversed(segments):
+        if segment['temperature'] > 0.5 or len(text) > PROMPT_CHARACTERS:
+            break
+        text = segment['text'] + text
+    return text[-PROMPT_CHARACTERS:].strip() or None

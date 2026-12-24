@@ -260,6 +260,12 @@ curl --location --request POST 'localhost:3000/v1/transcribe?output=vtt&language
   --data-binary '@/Users/<user>/Downloads/audunspodssounds.mp3'
 ```
 
+### Interrupted transcriptions
+
+The worker saves what it has transcribed about every 10 minutes of audio, in `upload-shared-tmp/checkpoints`. If a
+transcription is interrupted, uploading the same audio again with the same model, task and language resumes it.
+The folder must be on a volume to survive a new container. Checkpoints nobody resumes are deleted after 30 days.
+
 ### Running tests
 
 ```bash

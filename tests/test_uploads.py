@@ -2,6 +2,7 @@ import os
 import time
 import uuid
 
+import numpy as np
 import pytest
 import redis
 from rq import Queue
@@ -111,11 +112,18 @@ class FakeModel:
     def __init__(self, error=None):
         self.error = error
 
-    def transcribe(self, filename, **kwargs):
-        assert os.path.exists(filename)
+    def transcribe(self, audio, **kwargs):
         if self.error:
             raise self.error
-        return {'segments': []}
+        return {'segments': [], 'language': 'it'}
+
+
+@pytest.fixture(autouse=True)
+def audio(monkeypatch):
+    def load_audio(path):
+        assert os.path.exists(path)
+        return np.zeros(16000, dtype=np.float32)
+    monkeypatch.setattr(transcriber.whisper, 'load_audio', load_audio)
 
 
 def run_transcription(path):
@@ -126,7 +134,7 @@ def test_worker_deletes_the_upload_after_success(make_upload, monkeypatch):
     path = make_upload()
     monkeypatch.setattr(transcriber.whisper, 'load_model', lambda name: FakeModel())
 
-    assert run_transcription(path) == {'segments': []}
+    assert run_transcription(path)['segments'] == []
     assert not path.exists()
 
 
@@ -160,7 +168,7 @@ def test_failed_delete_does_not_fail_the_job(make_upload, monkeypatch):
 
     with monkeypatch.context() as m:
         m.setattr(uploads.os, 'remove', fail)
-        assert run_transcription(path) == {'segments': []}
+        assert run_transcription(path)['segments'] == []
 
 
 # Sweep
