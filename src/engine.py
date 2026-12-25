@@ -124,6 +124,28 @@ STYLE_EXAMPLES = {
           'cominciamo subito.<|7.00|><|7.00|> Sei pronto? Certo, andiamo!<|9.40|>',
 }
 
+# Now and then Whisper skips up to 30 seconds of speech, and writes nothing or just a few words that last as long.
+# It does not happen if it reads what was said before, but doing that all the time ruins the style.
+SPARSE_SECONDS = 12
+SPARSE_WORDS_PER_SECOND = 1
+# Less than that, because the closing part can be sung. Over music without words, Whisper only makes up a few.
+RECOVERED_WORDS_PER_SECOND = 0.5
+CONTEXT_SEGMENTS = 10
+UNCERTAIN_LOGPROB = -0.8
+
+
+def count_words(*segments: Any) -> int:
+    return sum(len(s.text.split()) for s in segments if s)
+
+
+# The segments, and None where there is time without any before one of them
+def with_gaps(position: float, segments: list[Any]) -> Any:
+    for segment in segments:
+        if segment.start > position:
+            yield position, segment.start, None
+        yield segment.start, segment.end, segment
+        position = segment.end
+
 
 class Model:
     def __init__(self, name: str):
@@ -137,7 +159,27 @@ class Model:
         segments, info = self.whisper.transcribe(audio, language=language, task=task, clip_timestamps=clip_timestamps,
                                                  hotwords=example, condition_on_previous_text=False, beam_size=1)
         # The transcription happens here, while the segments are read
-        result = [dataclasses.asdict(s) for s in segments]
+        duration = len(audio) / SAMPLE_RATE
+        result = []
+        for start, end, segment in with_gaps(clip_timestamps[0], segments):
+            length = end - start
+            words = count_words(segment)
+            if length >= SPARSE_SECONDS and words < length * SPARSE_WORDS_PER_SECOND:
+                # Without an end Whisper stops where the audio does
+                clip = [start, end] if end < duration - 1 else [start]
+                before = [token for s in result[-CONTEXT_SEGMENTS:] for token in s.tokens]
+                again = self.whisper.transcribe(audio, language=info.language, task=task, clip_timestamps=clip,
+                                                initial_prompt=before or example, beam_size=1)[0]
+                # In the last instants it makes something up, of which it is not sure, or repeats a sentence
+                again = [s for s in again if s.avg_logprob > UNCERTAIN_LOGPROB and s.start < end - 1]
+                if count_words(*again) >= max(2 * words, length * RECOVERED_WORDS_PER_SECOND):
+                    print(f"Recovered the speech between {start:.0f} and {end:.0f} seconds", flush=True)
+                    result += again
+                    continue
+            if segment:
+                result.append(segment)
+
+        result = [dataclasses.asdict(s) for s in result]
         for segment in result:
             del segment['words']
         return {'text': ''.join(s['text'] for s in result), 'segments': result, 'language': info.language}
