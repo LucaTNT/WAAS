@@ -116,18 +116,26 @@ LANGUAGES = {
 }
 LANGUAGE_CODES = {name: code for code, name in LANGUAGES.items()}
 
+# An example of good style, with its timestamps, that Whisper reads before every window of 30 seconds. If it reads its own
+# previous text instead, small flaws add up: whole episodes without punctuation, or in segments of two words.
+# It must not say anything specific, because Whisper may repeat its words.
+STYLE_EXAMPLES = {
+    'it': '<|0.00|> Ciao a tutti e benvenuti a questa puntata.<|3.20|><|3.20|> Oggi parliamo di tante cose, quindi '
+          'cominciamo subito.<|7.00|><|7.00|> Sei pronto? Certo, andiamo!<|9.40|>',
+}
+
 
 class Model:
     def __init__(self, name: str):
         self.whisper = WhisperModel(name, compute_type='int8', download_root=MODELS_DIR)
 
-    # Same arguments and result as in the openai-whisper package. The clip is [start] or [start, end], in
-    # seconds, and the prompt is made of tokens.
-    def transcribe(self, audio: Any, language: Optional[str], task: str, clip_timestamps: list[float],
-                   initial_prompt: Optional[list[int]]) -> dict[str, Any]:
-        # A wider beam is slower: 1 is what openai-whisper does by default
-        segments, info = self.whisper.transcribe(audio, language=LANGUAGE_CODES.get(language, language), task=task,
-                                                 clip_timestamps=clip_timestamps, initial_prompt=initial_prompt, beam_size=1)
+    # Same result as in the openai-whisper package. The clip is [start] or [start, end], in seconds.
+    def transcribe(self, audio: Any, language: Optional[str], task: str, clip_timestamps: list[float]) -> dict[str, Any]:
+        language = LANGUAGE_CODES.get(language, language)
+        example = STYLE_EXAMPLES.get(language) if task == 'transcribe' else None
+        # The "hotwords" are what Whisper reads before every window. A beam wider than 1 is slower.
+        segments, info = self.whisper.transcribe(audio, language=language, task=task, clip_timestamps=clip_timestamps,
+                                                 hotwords=example, condition_on_previous_text=False, beam_size=1)
         # The transcription happens here, while the segments are read
         result = [dataclasses.asdict(s) for s in segments]
         for segment in result:

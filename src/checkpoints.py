@@ -8,7 +8,7 @@ from typing import Any, Optional
 from src import uploads
 
 # Change it when old checkpoints can no longer be resumed
-VERSION = 1
+VERSION = 2
 
 # Leaves time for all the attempts of a client that waits longer and longer between them
 MAX_AGE_SECONDS = 30 * 24 * 3600

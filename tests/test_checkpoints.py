@@ -14,14 +14,14 @@ RATE = transcriber.engine.SAMPLE_RATE
 FRAME = RATE // 100
 
 
-def segment(start, end, text=None, temperature=0.0):
-    return {'id': 0, 'start': float(start), 'end': float(end), 'text': text or f' {start}-{end}', 'temperature': temperature, 'tokens': [int(start)] * 5}
+def segment(start, end, text=None):
+    return {'id': 0, 'start': float(start), 'end': float(end), 'text': text or f' {start}-{end}'}
 
 
 # Says one sentence every `every` seconds, cut short by the end of the clip like Whisper does
 class FakeModel:
-    def __init__(self, every=7, until=float('inf'), fail_on_call=None, temperature=0.0):
-        self.every, self.until, self.fail_on_call, self.temperature = every, until, fail_on_call, temperature
+    def __init__(self, every=7, until=float('inf'), fail_on_call=None):
+        self.every, self.until, self.fail_on_call = every, until, fail_on_call
         self.calls = []
 
     def transcribe(self, audio, clip_timestamps, **kwargs):
@@ -35,7 +35,7 @@ class FakeModel:
         segments = []
         for s in range(0, int(len(audio) / RATE) + 1, self.every):
             if start <= s < min(end, self.until):
-                segments.append(segment(s, min(s + self.every, end), temperature=self.temperature))
+                segments.append(segment(s, min(s + self.every, end)))
         return {'text': 'ignored', 'segments': segments, 'language': 'it'}
 
 
@@ -144,21 +144,6 @@ def test_goes_on_when_checkpoints_cannot_be_saved(run, upload_dir, monkeypatch):
     monkeypatch.setattr(checkpoints.os, 'replace', fail)
     assert times(run(FakeModel())) == expected(1500)
     assert saved(upload_dir) == []
-
-
-def test_the_next_chunk_knows_what_was_said(run):
-    model = FakeModel()
-    run(model)
-    assert model.calls[0]['initial_prompt'] is None
-    assert model.calls[1]['initial_prompt'][-10:] == [581] * 5 + [588] * 5
-    assert len(model.calls[1]['initial_prompt']) == transcriber.PROMPT_TOKENS
-
-
-# Whisper itself forgets the previous text after an uncertain passage, which may be made up
-def test_uncertain_text_is_not_passed_on(run):
-    model = FakeModel(temperature=0.8)
-    run(model)
-    assert model.calls[1]['initial_prompt'] is None
 
 
 def test_the_language_is_only_detected_once(run):

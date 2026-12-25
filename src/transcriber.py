@@ -13,9 +13,6 @@ CHUNK_SECONDS = 600
 # Whisper listens to 30 seconds at a time
 WINDOW_SECONDS = 30
 
-# How much of what was said before Whisper can take into account
-PROMPT_TOKENS = 223
-
 
 def transcribe(filename: str, requestedModel: str, task: str, language: str, email: str, webhook_id: str) -> dict[str, Any]:
     try:
@@ -54,8 +51,7 @@ def transcribe_in_chunks(model: Any, audio: Any, task: str, language: Optional[s
         clip = [position] if is_last else [position, end]
 
         # The whole audio, so that its volume is measured in the same way for every chunk
-        result = model.transcribe(audio, language=language, task=task, clip_timestamps=clip,
-                                  initial_prompt=previous_tokens(segments))
+        result = model.transcribe(audio, language=language, task=task, clip_timestamps=clip)
         chunk = result['segments']
         language = result['language']
         position = duration if is_last else next_position(chunk, position, end)
@@ -89,14 +85,3 @@ def next_position(chunk: list[dict[str, Any]], start: float, end: float) -> floa
     if last['end'] >= end - 1 and last['start'] > start:
         return last['start']
     return min(last['end'], end) if last['end'] > start else end
-
-
-# Like Whisper does between its windows, forget everything up to the last uncertain passage: it may be made up.
-# These are tokens because text has no timestamps: after reading it, Whisper writes segments of up to 30 seconds.
-def previous_tokens(segments: list[dict[str, Any]]) -> Optional[list[int]]:
-    tokens: list[int] = []
-    for segment in reversed(segments):
-        if segment['temperature'] > 0.5 or len(tokens) >= PROMPT_TOKENS:
-            break
-        tokens = segment['tokens'] + tokens
-    return tokens[-PROMPT_TOKENS:] or None

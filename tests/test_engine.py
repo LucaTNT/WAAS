@@ -33,8 +33,8 @@ def whisper(monkeypatch):
     return whisper
 
 
-def transcribe(language):
-    return engine.load_model('tiny').transcribe(None, language=language, task='transcribe', clip_timestamps=[0.0], initial_prompt=None)
+def transcribe(language, task='transcribe'):
+    return engine.load_model('tiny').transcribe(None, language=language, task=task, clip_timestamps=[0.0])
 
 
 def test_the_result_is_like_openai_whisper(whisper):
@@ -49,6 +49,14 @@ def test_the_result_is_like_openai_whisper(whisper):
 def test_languages_can_be_names_or_codes(whisper, language, code):
     transcribe(language)
     assert whisper.calls[0]['language'] == code
+
+
+def test_whisper_reads_the_example_and_never_its_own_text(whisper):
+    transcribe('italian')
+    transcribe('english')
+    transcribe('italian', task='translate')
+    assert [c['hotwords'] for c in whisper.calls] == [engine.STYLE_EXAMPLES['it'], None, None]
+    assert not any(c['condition_on_previous_text'] for c in whisper.calls)
 
 
 def test_faster_whisper_knows_all_the_languages():
