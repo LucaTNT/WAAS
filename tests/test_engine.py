@@ -106,7 +106,7 @@ def test_skipped_speech_is_transcribed_again(whisper, first, again, expected, cl
     if first[1][0] == 75:
         first = [first[0], (5, 75, SPEECH * 3), first[1]]
         expected = [expected[0], SPEECH * 3, expected[1]]
-    answers = [first, again]
+    answers = [first, again, [(75, 99, SPEECH)]]
 
     def answer(audio, **kwargs):
         whisper.calls.append(kwargs)
@@ -129,4 +129,35 @@ def test_text_made_up_at_the_end_is_not_added(whisper):
 
 def test_normal_speech_is_transcribed_once(whisper):
     transcribe('italian')
+    assert len(whisper.calls) == 1
+
+
+@pytest.mark.parametrize('last, again, expected', [
+    # Music after the goodbye, with a segment that lasts more than the audio or less
+    ([(70, 91, ' Alla prossima.'), (92, 122, ' Grazie a tutti.')], [(71, 91, ' Alla prossima.')], [' Alla prossima.']),
+    ([(70, 91, ' Alla prossima.'), (92, 97, ' Sottotitoli.')], [(71, 91.5, ' Alla prossima.')], [' Alla prossima.']),
+    ([(92, 95, ' Sottotitoli.'), (95, 98, ' QTSS')], [], []),
+    # Real words, heard again in another way or with other times
+    ([(70, 91, ' Alla prossima.'), (92, 99, ' Ciao Luca!')], [(71, 98, ' Alla prossima, ciao.')], [' Alla prossima.', ' Ciao Luca!']),
+    ([(70, 91, ' Alla prossima.'), (99, 99.8, ' Ciao!')], [(99.1, 99.7, ' Ciao!')], [' Alla prossima.', ' Ciao!']),
+])
+def test_text_made_up_over_the_closing_music_is_removed(whisper, last, again, expected):
+    # What Whisper answers for each start. It hears nothing more when it looks for skipped speech.
+    answers = {0: [(0, 70, SPEECH * 3)] + last, 70: again}
+
+    def answer(audio, **kwargs):
+        whisper.calls.append(kwargs)
+        segments = answers.get(kwargs['clip_timestamps'][0], [])
+        return iter([Segment(0, float(s), float(e), text, 0.0) for s, e, text in segments]), SimpleNamespace(language='it')
+
+    whisper.transcribe = answer
+    assert [s['text'] for s in transcribe('italian')['segments']] == [SPEECH * 3] + expected
+    assert whisper.calls[-1]['clip_timestamps'] == [70]
+    assert not whisper.calls[-1]['condition_on_previous_text']
+
+
+def test_only_the_end_of_the_audio_is_heard_again(whisper):
+    whisper.transcribe = lambda audio, **kwargs: whisper.calls.append(kwargs) or (
+        iter([Segment(0, 0.0, 90.0, SPEECH * 4, 0.0), Segment(1, 92.0, 97.0, ' Una frase.', 0.0)]), SimpleNamespace(language='it'))
+    engine.load_model('tiny').transcribe([0.0] * 100 * engine.SAMPLE_RATE, language='it', task='transcribe', clip_timestamps=[0.0, 98.0])
     assert len(whisper.calls) == 1

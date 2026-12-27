@@ -10,8 +10,7 @@ from src import checkpoints, engine, uploads
 # How much audio is transcribed between two checkpoints
 CHUNK_SECONDS = 600
 
-# Whisper listens to 30 seconds at a time
-WINDOW_SECONDS = 30
+WINDOW_SECONDS = engine.WINDOW_SECONDS
 
 
 def transcribe(filename: str, requestedModel: str, task: str, language: str, email: str, webhook_id: str) -> dict[str, Any]:

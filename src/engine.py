@@ -133,6 +133,9 @@ RECOVERED_WORDS_PER_SECOND = 0.5
 CONTEXT_SEGMENTS = 10
 UNCERTAIN_LOGPROB = -0.8
 
+# Whisper listens to 30 seconds at a time. When what is left of the audio is just some music, it makes up a sentence.
+WINDOW_SECONDS = 30
+
 
 def count_words(*segments: Any) -> int:
     return sum(len(s.text.split()) for s in segments if s)
@@ -145,6 +148,12 @@ def with_gaps(position: float, segments: list[Any]) -> Any:
             yield position, segment.start, None
         yield segment.start, segment.end, segment
         position = segment.end
+
+
+# If there is any speech after the segment starts. The words can be different, and the times by a few instants.
+def is_heard(segment: Any, again: list[Any], duration: float) -> bool:
+    length = min(segment.end, duration) - segment.start
+    return any(s.end > segment.start + min(1, length / 2) for s in again)
 
 
 class Model:
@@ -178,6 +187,15 @@ class Model:
                     continue
             if segment:
                 result.append(segment)
+
+        if len(clip_timestamps) == 1 and result and result[-1].start > duration - WINDOW_SECONDS:
+            # Together with the speech before it, Whisper hears that it is music. Its confidence does not tell them apart.
+            again = list(self.whisper.transcribe(audio, language=info.language, task=task, hotwords=example, beam_size=1,
+                                                 clip_timestamps=[max(clip_timestamps[0], duration - WINDOW_SECONDS)],
+                                                 condition_on_previous_text=False)[0])
+            while result and result[-1].start > duration - WINDOW_SECONDS and not is_heard(result[-1], again, duration):
+                print(f"Removed the text made up at {result[-1].start:.0f} seconds:{result[-1].text}", flush=True)
+                result.pop()
 
         result = [dataclasses.asdict(s) for s in result]
         for segment in result:
